@@ -1,21 +1,30 @@
 # rex-command-editing: Warp-style command line editing for zsh in Rex
-# (command-editing.lua). Rex sends these keys while zsh is in the foreground:
+# (command-editing.lua). Rex sends these keys while zsh is at a prompt:
 #   Cmd+A  ESC [27;9;97~   select the whole command line
 #   Cmd+C  ESC [27;9;99~   copy the selection   (only while one is active)
 #   Cmd+X  ESC [27;9;120~  cut the selection    (only while one is active)
-# While a selection is active, zsh keeps a marker file named after its PID in
-# ~/.cache/rex/zsh-sel/, so Rex knows whether Cmd+C/X belong to zsh or to the pane.
+# zsh tells Rex what it is doing with OSC 7501 status reports (record
+# "rex-cmdline", msg prompt / selection / busy). They travel through ssh, so
+# this works the same on a server: source this file in the server's .zshrc too.
 # Source this BEFORE zsh-syntax-highlighting so it wraps these widgets too.
 
-zmodload -F zsh/files b:zf_rm b:zf_mkdir 2>/dev/null
-typeset -g _rex_sel_dir=~/.cache/rex/zsh-sel
-typeset -g _rex_sel_file=$_rex_sel_dir/$$
-typeset -gi _rex_sel=0
-zf_mkdir -p $_rex_sel_dir 2>/dev/null
+# In Rex locally TERM_PROGRAM is rex. ssh doesn't pass TERM_PROGRAM on, but it
+# does pass LC_* (macOS SendEnv, Debian AcceptEnv), so hand it on as LC_TERMINAL.
+[[ $TERM_PROGRAM == rex ]] && export LC_TERMINAL=rex
+typeset -gi _rex_term=0
+[[ $TERM_PROGRAM == rex || $LC_TERMINAL == rex ]] && _rex_term=1
 
-_rex-sel-on()  { _rex_sel=1; : >| $_rex_sel_file }
-_rex-sel-off() { REGION_ACTIVE=0; _rex_sel=0; [[ -e $_rex_sel_file ]] && zf_rm -f $_rex_sel_file }
-zshexit_functions+=(_rex-sel-off)
+typeset -gi _rex_sel=0
+
+# Reports the command line's state to Rex. msg is base64: Rex decodes it.
+typeset -gA _rex_state_b64=( prompt cHJvbXB0 selection c2VsZWN0aW9u busy YnVzeQ== )
+_rex-report() {
+  (( _rex_term )) || return 0
+  printf '\e]7501;:id=rex-cmdline:state=idle:msg=%s\e\\' $_rex_state_b64[$1] >/dev/tty
+}
+
+_rex-sel-on()  { _rex_sel=1; _rex-report selection }
+_rex-sel-off() { REGION_ACTIVE=0; _rex_sel=0; _rex-report prompt }
 
 # The selected text, or nothing (returns 1) when there is no selection.
 _rex-sel-text() {
@@ -101,17 +110,21 @@ _rex-forward-char() {
 zle -N backward-char _rex-backward-char
 zle -N forward-char _rex-forward-char
 
-# Any other key drops the selection; a new or finished line never has one.
+# Any other key drops the selection. A new line starts at a prompt; a finished
+# line (a command about to run) or an exiting shell is busy.
 _rex-sel-pre-redraw() {
   (( _rex_sel )) || return 0
   [[ $LASTWIDGET == (_rex-select-all|_rex-copy) ]] && return 0
   _rex-sel-off
 }
-_rex-sel-reset() { (( _rex_sel )) && _rex-sel-off; return 0 }
+_rex-line-init()   { REGION_ACTIVE=0; _rex_sel=0; _rex-report prompt; return 0 }
+_rex-line-finish() { REGION_ACTIVE=0; _rex_sel=0; _rex-report busy; return 0 }
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget zle-line-pre-redraw _rex-sel-pre-redraw
-add-zle-hook-widget zle-line-init _rex-sel-reset
-add-zle-hook-widget zle-line-finish _rex-sel-reset
+add-zle-hook-widget zle-line-init _rex-line-init
+add-zle-hook-widget zle-line-finish _rex-line-finish
+_rex-exit() { _rex-report busy }
+zshexit_functions+=(_rex-exit)
 
 # ---------------------------------------------------------------------------
 # Click to move the cursor (Rex only).
@@ -122,7 +135,7 @@ add-zle-hook-widget zle-line-finish _rex-sel-reset
 # tick or drag is swallowed). The empty prompt and running commands never have
 # mouse reporting on.
 # ---------------------------------------------------------------------------
-if [[ $TERM_PROGRAM == rex ]]; then
+if (( _rex_term )); then
   typeset -gi _rex_mouse=0 _rex_mouse_px=0 _rex_mouse_py=0
 
   # $1: 1 = mouse reporting on, 0 = off.
