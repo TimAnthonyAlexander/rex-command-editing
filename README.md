@@ -2,6 +2,8 @@
 
 Warp-style command line editing for zsh in [Rex](https://www.superlogical.com/rex) on macOS.
 
+<img src="docs/bar-cursor.png" alt="Bar cursor while typing a command" width="218"> <img src="docs/cmd-a-selection.png" alt="Cmd+A selects the typed command" width="192">
+
 - **Cmd+A** selects the command you're typing
 - **Backspace / Delete** remove the selection
 - **Typing or pasting** replaces the selection
@@ -12,7 +14,7 @@ Warp-style command line editing for zsh in [Rex](https://www.superlogical.com/re
 
 Outside a zsh prompt (vim, less, Claude Code), Cmd+A, Cmd+C and the mouse work as usual.
 
-zsh tells Rex whether it is at a prompt with OSC 7501 status reports, which pass through ssh. So it works on servers too, once their `~/.zshrc` sources `command-editing.zsh` (the Lua file is only needed on your Mac). On a server without it, Cmd+A selects the pane as before.
+It works over ssh too, once the server has the zsh part (see [On servers](#on-servers-ssh)).
 
 ## Setup
 
@@ -36,10 +38,31 @@ source ~/rex-command-editing/command-editing.zsh
 
 Then run `rex config reload` and open a new tab.
 
+## On servers (ssh)
+
+zsh tells Rex whether it is at a prompt with OSC 7501 status reports, and those pass through ssh. So a server only needs the zsh file; the Lua file stays on your Mac.
+
+Copy the zsh file to the server:
+
+```sh
+scp ~/rex-command-editing/command-editing.zsh myserver:~/.rex-command-editing.zsh
+```
+
+On the server, add this line to `~/.zshrc`. With oh-my-zsh, put it after `source $ZSH/oh-my-zsh.sh`; with zsh-syntax-highlighting, before that:
+
+```sh
+[[ -r ~/.rex-command-editing.zsh ]] && source ~/.rex-command-editing.zsh
+```
+
+Then open a new Rex tab and ssh in.
+
+The server's zsh knows it runs in Rex through `LC_TERMINAL=rex`, which `command-editing.zsh` exports on your Mac. macOS's ssh sends `LC_*` and Debian's and Ubuntu's sshd accept it by default. If yours doesn't, add `AcceptEnv LC_*` to `/etc/ssh/sshd_config` and restart sshd; without it, the server's zsh stays quiet and Rex treats it as a server without the zsh file.
+
+On a server without the zsh file, Cmd+A selects the pane as before. Copying on a server goes through OSC 52.
+
 ## Notes
 
 - **Click to move:** while the command line has text, zsh takes over the mouse. The first scroll or drag gives it back to Rex until your next key, so that one scroll tick or drag is lost.
 - **Clicks feel slow sometimes?** Turn off cursor blinking (Settings → Terminal → Cursor → Blink speed → Off).
 - **Cursor stays a block?** Turn off Force Cursor Style in the same settings.
-- **Over ssh** the script finds Rex through `LC_TERMINAL=rex`, which it exports locally and ssh passes on (`SendEnv LC_*` on macOS, `AcceptEnv LC_*` on Debian). Copying on a server goes through OSC 52.
 - **Long commands** that wrap over several lines, and wide characters such as emoji, can make a click land a little off.
